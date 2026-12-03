@@ -99,7 +99,7 @@ func (a *Agent) relayOnlyLocked(id string) bool {
 
 func (a *Agent) relayAllowedLocked(id string, identified bool) bool {
 	// An unidentified legacy stream cannot bypass a device restriction.
-	return !a.policy.directOnly[id] && (identified || len(a.policy.directOnly) == 0)
+	return !a.cfg.DisableRelay && !a.policy.directOnly[id] && (identified || len(a.policy.directOnly) == 0)
 }
 
 // relayAdmission reserves the peer and path before the hub handshake. The same

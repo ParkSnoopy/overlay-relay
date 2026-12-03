@@ -78,6 +78,8 @@ type Config struct {
 	DirectPeers []string
 	// DirectOnly permits direct connections but forbids payload relay.
 	DirectOnly []string
+	// DisableRelay forbids all payload relay without disabling hub signaling.
+	DisableRelay bool
 
 	// RelayFirewall denies incoming relayed service flows. Direct links are unaffected.
 	RelayFirewall []overlay.FirewallRule
@@ -640,7 +642,7 @@ func (a *Agent) emit() {
 				peer.DirectStatus, peer.LastPath = observation.status, observation.path
 				if observation.failed {
 					peer.Reachability = overlay.ReachabilityUnavailable
-				} else if observation.path != "" && !a.policy.directOnly[peer.ID] {
+				} else if observation.path != "" && a.relayAllowedLocked(peer.ID, true) {
 					peer.Reachability = overlay.ReachabilityRelay
 				}
 				peer.Activity = a.peerActivityLocked(ip, time.Now())

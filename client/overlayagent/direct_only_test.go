@@ -214,6 +214,10 @@ func TestDirectOnlyPayloadUsesRealDirect(t *testing.T) {
 							},
 						},
 					}
+					if i == 0 {
+						cfg.DisableRelay = true
+						cfg.DirectPeers, cfg.DirectOnly = cfg.DirectOnly, nil
+					}
 					agents[i], taps[i] = startPolicyAgent(t, &cfg, address)
 				}
 				for i, a := range agents {
@@ -457,13 +461,23 @@ func TestDirectOnlyNoFallbackAfterSignaling(t *testing.T) {
 	stunAddr := policySTUN(t)
 	tcp, udp, _ := echoServers(t)
 	calls := make(chan localCall, 2)
+	blocked := make(chan string, 2)
 	cfg := Config{
-		Identity: keys[0], DirectOnly: []string{ids[1]}, DialLocal: echoLocal(tcp, udp, calls),
+		Identity: keys[0], DirectPeers: []string{ids[1]}, DisableRelay: true, DialLocal: echoLocal(tcp, udp, calls),
 		Direct: &DirectOptions{STUNServers: []string{stunAddr}, Methods: []string{methodWebRTC}},
+		LogRelay: func(line string) {
+			if strings.HasSuffix(line, "result=blocked reason=direct-only policy") {
+				select {
+				case blocked <- line:
+				default:
+				}
+			}
+		},
 	}
 	a, aTap := startPolicyAgent(t, &cfg, address)
-	cfg.Identity, cfg.DirectOnly, cfg.DirectPeers = keys[1], nil, []string{ids[0]}
+	cfg.Identity, cfg.DirectPeers, cfg.DisableRelay = keys[1], []string{ids[0]}, false
 	cfg.Direct = &DirectOptions{STUNServers: []string{stunAddr}, Methods: []string{methodICE}}
+	cfg.LogRelay = nil
 	b, bTap := startPolicyAgent(t, &cfg, address)
 	a.waitState(t, "different-method peer registered", hasPeer(b.IP()))
 	b.waitState(t, "different-method peer registered", hasPeer(a.IP()))
@@ -478,6 +492,28 @@ func TestDirectOnlyNoFallbackAfterSignaling(t *testing.T) {
 	}
 	if aTap.signaled.Load() != 1 || aTap.opened.Load() != 0 || bTap.accepted.Load() != 1 {
 		t.Fatal("hub must see a signaling pair but no payload open")
+	}
+	for _, proto := range []string{overlay.ProtoTCP, overlay.ProtoUDP} {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		flow, err := b.Outbound(ctx, proto, netip.AddrPortFrom(a.IP(), 7000))
+		cancel()
+		if flow != nil {
+			closeConn(flow)
+		}
+		if err == nil || len(calls) != 0 {
+			t.Fatalf("global direct-only admitted incoming %s relay: %v", proto, err)
+		}
+		select {
+		case line := <-blocked:
+			if !strings.Contains(line, "protocol="+proto+" ") {
+				t.Fatalf("unexpected relay refusal: %s", line)
+			}
+		default:
+			t.Fatalf("the receiver did not observe and reject incoming %s relay", proto)
+		}
+	}
+	if bTap.opened.Load() != 2 {
+		t.Fatal("the unrestricted peer must attempt both relay paths")
 	}
 }
 
