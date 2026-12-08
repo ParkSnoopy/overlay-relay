@@ -739,16 +739,21 @@ func TestPeerTrafficObservations(t *testing.T) {
 				if state.Peers[0].Activity != overlay.PeerActivity(path) {
 					t.Fatal("receive must recover activity without waiting for the timer")
 				}
-				// Both writes and the read count once, sampled using elapsed time.
-				time.Sleep(time.Second)
-				a.refreshActivity()
-				if rate := state.Peers[0].BytesPerSecond; rate != 3 {
-					t.Fatalf("combined traffic rate = %v, want 3 bytes/s", rate)
-				}
-				time.Sleep(time.Second)
-				a.refreshActivity()
-				if state.Peers[0].BytesPerSecond != 0 {
-					t.Fatal("idle peer retained a nonzero rate")
+				// Both writes and the read count once. Idle samples age out the burst.
+				for _, sample := range []struct {
+					elapsed time.Duration
+					want    float64
+				}{
+					{1500 * time.Millisecond, 2},
+					{time.Second, 1.2},
+					{1500 * time.Millisecond, 0.75},
+					{time.Second, 0},
+				} {
+					time.Sleep(sample.elapsed)
+					a.refreshActivity()
+					if rate := state.Peers[0].BytesPerSecond; rate != sample.want {
+						t.Fatalf("combined traffic rate = %v, want %v bytes/s", rate, sample.want)
+					}
 				}
 				a.mu.Lock()
 				o = a.observations[ip]

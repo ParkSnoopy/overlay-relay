@@ -38,7 +38,7 @@ Attempt statuses are `connecting`, `succeeded`, `failed`, `unavailable` and `can
 Failed attempts remain visible through encrypted relay fallback and after flow closure, but observations clear on peer departure, identity replacement or disconnection.
 These fields are local observations, not hub-supplied reachability guarantees.
 `DirectMethod` reports `webrtc` or `ice` only for a live approved link belonging to the current peer identity. It clears when no such link exists; hub-supplied method claims are ignored.
-`BytesPerSecond` measures combined send/receive flow bytes per peer over elapsed one-second-or-longer sampling intervals, using the existing activity timer. Idle intervals publish zero; peer/session replacement clears counters. Only byte counts are retained, and hub-supplied rates are ignored.
+`BytesPerSecond` divides each peer's combined send/receive bytes across up to three recent intervals by their actual total elapsed seconds. The existing activity timer samples intervals of at least one second, including idle intervals with zero bytes. Peer or session replacement clears the window. Hub-supplied rates are ignored.
 
 ## Magic DNS
 

@@ -25,7 +25,13 @@ type peerObservation struct {
 	unansweredSince time.Time
 	rateAt          time.Time
 	rateBytes       uint64
+	rateSamples     [3]peerRateSample
 	bytesPerSecond  float64
+}
+
+type peerRateSample struct {
+	bytes   uint64
+	elapsed time.Duration
 }
 
 const peerActivityDuration = 1500 * time.Millisecond
@@ -56,7 +62,14 @@ func (a *Agent) refreshActivity() {
 		ip, _ := netip.ParseAddr(peer.IP)
 		if o, ok := a.observations[ip]; ok && !o.rateAt.IsZero() {
 			if elapsed := now.Sub(o.rateAt); elapsed >= time.Second {
-				rate := float64(o.rateBytes) / elapsed.Seconds()
+				copy(o.rateSamples[1:], o.rateSamples[:len(o.rateSamples)-1])
+				o.rateSamples[0] = peerRateSample{bytes: o.rateBytes, elapsed: elapsed}
+				var total peerRateSample
+				for _, sample := range o.rateSamples {
+					total.bytes += sample.bytes
+					total.elapsed += sample.elapsed
+				}
+				rate := float64(total.bytes) / total.elapsed.Seconds()
 				changed = changed || rate != o.bytesPerSecond
 				o.bytesPerSecond, o.rateBytes, o.rateAt = rate, 0, now
 				a.observations[ip] = o
