@@ -41,6 +41,9 @@ func (m *webrtcMethod) newConnection() (*webrtc.PeerConnection, error) {
 	engine.SetICETimeouts(iceDisconnected, iceFailed, iceKeepAlive)
 	engine.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 	engine.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
+	if err := engine.SetICERenomination(); err != nil {
+		return nil, err
+	}
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(engine))
 	servers := make([]string, len(m.state.servers))
 	for i, server := range m.state.servers {
