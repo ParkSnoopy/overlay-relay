@@ -60,6 +60,8 @@ type Config struct {
 	// DialLocal completes an INCOMING flow locally. For UDP it returns a
 	// connected net.Conn whose Read and Write each carry one datagram.
 	DialLocal func(ctx context.Context, proto string, port uint16, src netip.Addr) (net.Conn, error)
+	// ReceiveFile accepts an offer into a staging sink; nil disables receiving.
+	ReceiveFile func(context.Context, string, FileOffer) (FileSink, error)
 	// OnState receives every state change. It must not block.
 	OnState func(overlay.State)
 	// Compression DEFLATEs flow bytes in chunks (see overlay.Compressed). Default
@@ -331,7 +333,7 @@ func (a *Agent) dialControl(ctx context.Context) (net.Conn, overlay.Reply, int, 
 			return nil, overlay.Reply{}, version, err
 		}
 		reply, err := a.handshake(ctx, conn, &overlay.Hello{Version: version, Kind: overlay.KindControl,
-			Name: a.cfg.Name, Domain: a.requestedDomain(), DomainExplicit: a.cfg.Domain != "", PeerPages: true})
+			Name: a.cfg.Name, Domain: a.requestedDomain(), DomainExplicit: a.cfg.Domain != "", PeerPages: true, ReceiveFiles: a.cfg.ReceiveFile != nil})
 		if err == nil {
 			return conn, reply, version, nil
 		}
@@ -489,7 +491,7 @@ func (a *Agent) readEvents(ctx context.Context, conn net.Conn, names *nameQuerie
 					overlay.ValidateName(p.Name) != nil || (p.Domain != "" && overlay.DomainLabel(p.Domain) == "") {
 					return
 				}
-				pending = append(pending, overlay.Peer{ID: p.ID, IP: p.IP, Name: p.Name, Domain: p.Domain})
+				pending = append(pending, overlay.Peer{ID: p.ID, IP: p.IP, Name: p.Name, Domain: p.Domain, ReceiveFiles: p.ReceiveFiles})
 			}
 			if !page.More {
 				a.setPeers(pending)

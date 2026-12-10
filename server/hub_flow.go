@@ -26,7 +26,7 @@ type hubOpen struct {
 
 func parseHubOpen(hello *overlay.Hello) (hubOpen, bool) {
 	dst, err := netip.ParseAddr(hello.Dst)
-	if err != nil || !dst.Is4() || hello.Port == 0 ||
+	if err != nil || !dst.Is4() || (hello.Port == 0) != hello.FileService ||
 		(hello.Proto != overlay.ProtoTCP && hello.Proto != overlay.ProtoUDP) {
 		return hubOpen{}, false
 	}
@@ -36,18 +36,19 @@ func parseHubOpen(hello *overlay.Hello) (hubOpen, bool) {
 	}
 	signal := hello.Kind == overlay.KindSignal
 	udp := hello.Proto == overlay.ProtoUDP
-	if signal != (hello.Port == overlay.LinkPort) || (signal && (udp || offer.fingerprint == "" || offer.endpoint != "")) {
+	if signal != (hello.Port == overlay.LinkPort) || (hello.FileService && (signal || udp || offer.endpoint != "")) || (signal && (udp || offer.fingerprint == "" || offer.endpoint != "")) {
 		return hubOpen{}, false
 	}
 	return hubOpen{destination: dst, signal: signal, udp: udp, offer: offer}, true
 }
 
 type hubPending struct {
-	id       string
-	from     string
-	sourceIP netip.Addr
-	target   *hubControl
-	claimed  chan hubAccepted
+	fileService bool
+	id          string
+	from        string
+	sourceIP    netip.Addr
+	target      *hubControl
+	claimed     chan hubAccepted
 }
 
 type hubAccepted struct {
@@ -56,12 +57,13 @@ type hubAccepted struct {
 }
 
 type hubIncoming struct {
-	Signal bool   `json:"signal"`
-	PeerID string `json:"peer_id"`
-	ID     string `json:"id"`
-	Proto  string `json:"proto"`
-	Src    string `json:"src"`
-	Port   uint16 `json:"port"`
+	FileService bool   `json:"file_service,omitempty"`
+	Signal      bool   `json:"signal"`
+	PeerID      string `json:"peer_id"`
+	ID          string `json:"id"`
+	Proto       string `json:"proto"`
+	Src         string `json:"src"`
+	Port        uint16 `json:"port"`
 
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Endpoint    string `json:"endpoint,omitempty"`
@@ -136,13 +138,14 @@ func (h *hubRuntime) admitOpen(id, room string, hello *overlay.Hello, request hu
 	defer h.mu.Unlock()
 	from, target := h.controls[id], h.byIP[request.destination]
 	if !hubControlInRoom(from, room) || !hubControlInRoom(target, room) || from == target ||
+		(hello.FileService && !target.receiveFiles) ||
 		(hello.PeerID != "" && hello.PeerID != target.id) || h.activeCount[id] >= hubMaxFlows ||
 		h.activeCount[target.id] >= hubMaxFlows || h.pendingCount[target.id] >= hubMaxPending ||
 		h.pending[requestID] != nil {
 		return nil
 	}
 	incoming := hubIncoming{
-		Signal: request.signal, PeerID: from.id, ID: requestID, Proto: hello.Proto,
+		Signal: request.signal, FileService: hello.FileService, PeerID: from.id, ID: requestID, Proto: hello.Proto,
 		Src: from.ip.String(), Port: hello.Port, Fingerprint: request.offer.fingerprint,
 		Endpoint: request.offer.endpoint,
 	}
@@ -151,7 +154,7 @@ func (h *hubRuntime) admitOpen(id, room string, hello *overlay.Hello, request hu
 	}{incoming}) {
 		return nil
 	}
-	pending := &hubPending{id: requestID, from: id, sourceIP: from.ip, target: target, claimed: make(chan hubAccepted, 1)}
+	pending := &hubPending{id: requestID, from: id, sourceIP: from.ip, target: target, fileService: hello.FileService, claimed: make(chan hubAccepted, 1)}
 	h.pending[requestID] = pending
 	h.pendingCount[target.id]++
 	return pending
@@ -167,7 +170,8 @@ func (h *hubRuntime) pendingEndpointsLive(p *hubPending) bool {
 	room := p.target.room.capability
 	from, to := h.controls[p.from], h.controls[p.target.id]
 	return hubControlInRoom(from, room) && from.ip == p.sourceIP &&
-		hubControlInRoom(to, room) && to.ip == p.target.ip
+		hubControlInRoom(to, room) && to.ip == p.target.ip &&
+		(!p.fileService || (to == p.target && to.receiveFiles))
 }
 
 func (h *hubRuntime) serveAccept(conn net.Conn, id string, room hubRoom, hello *overlay.Hello) bool {

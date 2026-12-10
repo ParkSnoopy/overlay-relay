@@ -19,6 +19,7 @@ const (
 	flowHeaderSize = 3
 	flowTCP        = 1
 	flowUDP        = 2
+	flowFile       = 3
 )
 
 // link is one authenticated, multiplexed direct path to a single peer. Each
@@ -129,6 +130,9 @@ func (a *Agent) openLinkFlow(ctx context.Context, pl *peerLink, proto string, po
 		return nil, err
 	}
 	header := [flowHeaderSize]byte{flowTCP}
+	if proto == overlay.ProtoTCP && port == 0 {
+		header[0] = flowFile
+	}
 	if proto == overlay.ProtoUDP {
 		header[0] = flowUDP
 	}
@@ -230,21 +234,26 @@ func (a *Agent) serveLinkFlow(ctx context.Context, pl *peerLink, stream net.Conn
 	case flowTCP:
 	case flowUDP:
 		proto = overlay.ProtoUDP
+	case flowFile:
 	default:
 		closeConn(stream)
 		return errors.New("overlay link flow has an unknown protocol")
 	}
 	port := binary.BigEndian.Uint16(header[1:])
-	if port == 0 {
+	if (header[0] == flowFile) != (port == 0) {
 		closeConn(stream)
-		return errors.New("overlay link flow has no port")
+		return errors.New("invalid file flow port")
 	}
+
 	flow, err := a.trackDirect(stream, pl)
 	if err != nil {
 		return err
 	}
 	if a.cfg.Compression {
 		flow = overlay.Compressed(flow)
+	}
+	if header[0] == flowFile {
+		return a.receiveFile(ctx, flow, pl.peerID)
 	}
 	local, err := a.cfg.DialLocal(ctx, proto, port, pl.ip)
 	if err != nil {

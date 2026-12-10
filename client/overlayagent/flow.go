@@ -18,14 +18,18 @@ import (
 // the returned stream itself; a UDP flow exposes one datagram per Read and Write.
 // The checks here are a cheap pre-filter: the hub remains the authority.
 func (a *Agent) Outbound(ctx context.Context, proto string, dst netip.AddrPort) (net.Conn, error) {
+	return a.outbound(ctx, proto, dst, "")
+}
+
+func (a *Agent) outbound(ctx context.Context, proto string, dst netip.AddrPort, filePeer string) (net.Conn, error) {
 	if proto != overlay.ProtoTCP && proto != overlay.ProtoUDP {
 		return nil, errors.New("unsupported overlay protocol")
 	}
 	ip := dst.Addr().Unmap()
-	if dst.Port() == 0 || !overlay.AssignableIn(a.Range(), ip) {
+	if (dst.Port() == 0) != (filePeer != "") || !overlay.AssignableIn(a.Range(), ip) {
 		return nil, errors.New("destination is outside the overlay network")
 	}
-	if dst.Port() == overlay.LinkPort {
+	if dst.Port() == overlay.LinkPort || (filePeer != "" && proto != overlay.ProtoTCP) {
 		return nil, errors.New("destination port is reserved")
 	}
 	a.mu.Lock()
@@ -37,6 +41,9 @@ func (a *Agent) Outbound(ctx context.Context, proto string, dst netip.AddrPort) 
 		return nil, errors.New("destination is this device")
 	}
 	if !peer {
+		return nil, errors.New(overlay.ErrUnavailable)
+	}
+	if filePeer != "" && peerID != filePeer {
 		return nil, errors.New(overlay.ErrUnavailable)
 	}
 	finish := a.beginAttempt(ip, peerID)
@@ -65,6 +72,20 @@ func (a *Agent) openPeerFlow(ctx context.Context, ip netip.Addr, peerID, proto s
 		}
 		pl.close()
 	}
+	// Files prefer an approved UDP-underlay direct link before relay fallback.
+	if port == 0 {
+		pl, err := a.waitLink(ctx, ip, peerID)
+		if err == nil {
+			flow, openErr := a.openLinkFlow(ctx, pl, proto, port)
+			if openErr == nil {
+				return a.trackDirect(flow, pl)
+			}
+			pl.close()
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
 	// Direct negotiation is signaling only, including when payload relay is forbidden.
 	a.maybeLink(ip, peerID)
 	relayCtx, admission, err := a.beginRelay(ctx, ip, peerID, false)
@@ -84,7 +105,7 @@ func (a *Agent) openPeerFlow(ctx context.Context, ip netip.Addr, peerID, proto s
 		return nil, err
 	}
 	defer a.finishRelay(admission)
-	hello := &overlay.Hello{Version: a.wireVersion(), Kind: overlay.KindOpen, Proto: proto, Dst: ip.String(), Port: port, PeerID: peerID}
+	hello := &overlay.Hello{Version: a.wireVersion(), Kind: overlay.KindOpen, Proto: proto, Dst: ip.String(), Port: port, PeerID: peerID, FileService: port == 0}
 	raw, reply, err := a.dialHubStream(relayCtx, hello, admission)
 	if err != nil {
 		a.logRelay("outbound", ip, proto, port, "failed", "relay setup")
@@ -151,7 +172,7 @@ func (a *Agent) logRelay(direction string, peer netip.Addr, proto string, port u
 // accept starts handling one Incoming request unless the concurrency bound is reached.
 func (a *Agent) accept(ctx context.Context, in *overlay.Incoming) {
 	src, err := netip.ParseAddr(in.Src)
-	if (in.Proto != overlay.ProtoTCP && in.Proto != overlay.ProtoUDP) || in.Port == 0 || in.ID == "" || err != nil || !overlay.AssignableIn(a.Range(), src.Unmap()) {
+	if (in.Proto != overlay.ProtoTCP && in.Proto != overlay.ProtoUDP) || (in.Port == 0) != in.FileService || (in.FileService && (in.Proto != overlay.ProtoTCP || in.Signal)) || in.ID == "" || err != nil || !overlay.AssignableIn(a.Range(), src.Unmap()) {
 		slog.Debug("Overlay ignored a malformed incoming request")
 		return
 	}
@@ -212,7 +233,7 @@ func (a *Agent) serveIncoming(ctx context.Context, in *overlay.Incoming, src net
 		a.answerLink(ctx, hub, src, in.PeerID, reply.Fingerprint)
 		return nil
 	}
-	if overlay.FirewallBlocked(a.cfg.RelayFirewall, in.PeerID, in.Proto, in.Port) {
+	if (!in.FileService && overlay.FirewallBlocked(a.cfg.RelayFirewall, in.PeerID, in.Proto, in.Port)) || (in.FileService && fileFirewallBlocked(a.cfg.RelayFirewall, in.PeerID)) {
 		result, reason = "blocked", "relay firewall"
 		closeConn(hub)
 		return nil
@@ -232,6 +253,9 @@ func (a *Agent) serveIncoming(ctx context.Context, in *overlay.Incoming, src net
 	}
 	if a.cfg.Compression {
 		flow = overlay.Compressed(flow)
+	}
+	if in.FileService {
+		return a.receiveFile(ctx, flow, in.PeerID)
 	}
 	local, err := a.cfg.DialLocal(ctx, in.Proto, in.Port, src)
 	if err != nil {

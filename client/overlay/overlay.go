@@ -71,6 +71,10 @@ const (
 
 // Hello is the first frame on every stream a client opens to the hub.
 type Hello struct {
+	// FileService binds an open to a currently advertised file receiver.
+	FileService bool `json:"file_service,omitempty"`
+	// ReceiveFiles advertises the file service on a control registration.
+	ReceiveFiles bool `json:"receive_files,omitempty"`
 	// PeerPages opts a control stream into paged rosters when one frame cannot fit.
 	PeerPages bool `json:"peer_pages,omitempty"`
 	// PeerID optionally binds an open request to its expected device identity.
@@ -214,6 +218,7 @@ const (
 
 // Peer is one other broadcasting account.
 type Peer struct {
+	ReceiveFiles bool `json:"receive_files,omitempty"`
 	// ID is the SHA-256 digest of the device's persistent public key.
 	ID     string `json:"id,omitempty"`
 	IP     string `json:"ip"`
@@ -235,12 +240,13 @@ type Peer struct {
 
 // Incoming asks the destination agent to open an accept stream for a flow.
 type Incoming struct {
-	Signal bool   `json:"signal,omitempty"`
-	PeerID string `json:"peer_id,omitempty"`
-	ID     string `json:"id"`
-	Proto  string `json:"proto"`
-	Src    string `json:"src"`
-	Port   uint16 `json:"port"`
+	FileService bool   `json:"file_service,omitempty"`
+	Signal      bool   `json:"signal,omitempty"`
+	PeerID      string `json:"peer_id,omitempty"`
+	ID          string `json:"id"`
+	Proto       string `json:"proto"`
+	Src         string `json:"src"`
+	Port        uint16 `json:"port"`
 
 	// Fingerprint and Endpoint carry the requester's offer, when it made one.
 	Fingerprint string `json:"fingerprint,omitempty"`

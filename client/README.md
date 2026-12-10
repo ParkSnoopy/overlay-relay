@@ -96,6 +96,9 @@ Notes:
 - `Config.Compression` (default `false`) DEFLATEs flow bytes in chunks. Both peers of a flow must enable it.
 - Flows are encrypted end to end by default. See [Encryption and direct connections](#encryption-and-direct-connections).
 
+For authenticated file offers, staging sinks, and transport policy, see the
+[file transfer contract](FILE_TRANSFER.md).
+
 ## Magic DNS
 
 Attach `Router.MagicDNS` or `Agent.MagicDNS` to your client DNS path to serve `device-name.on.snoo`.

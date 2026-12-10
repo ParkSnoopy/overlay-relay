@@ -68,6 +68,20 @@ func (r *Router) SetDirectPeers(ids []string) error {
 
 var errInactive = errors.New("overlay network is not active")
 
+// SendFile sends an offered file through the active agent.
+func (r *Router) SendFile(ctx context.Context, peerID string, offer FileOffer, source io.Reader) error {
+	if r == nil {
+		return errInactive
+	}
+	r.mu.RLock()
+	agent := r.agent
+	r.mu.RUnlock()
+	if agent == nil {
+		return errInactive
+	}
+	return agent.SendFile(ctx, peerID, offer, source)
+}
+
 // PeerIDByDomain reads a peer registration from the active agent, not a cached IP lease.
 func (r *Router) PeerIDByDomain(domain string) (string, bool) {
 	r.mu.RLock()

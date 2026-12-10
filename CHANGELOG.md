@@ -12,3 +12,5 @@
 - Withdraw name answers when the device is no longer online in the same room.
 - Manage known devices with `peers list` and `peers set`.
 - Allocate dynamic addresses across the full usable hub CIDR.
+- Stream files between authenticated peers over direct or relayed connections without a fixed port.
+- Advertise the file service per peer and reject payload sent before receiver approval.

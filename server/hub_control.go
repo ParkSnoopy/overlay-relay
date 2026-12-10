@@ -15,24 +15,26 @@ const hubControlQueue = 16
 // Pointer identity distinguishes a registration from a later replacement.
 // Its identity, address, name, and room are immutable after publication.
 type hubControl struct {
-	id        string
-	ip        netip.Addr
-	name      string
-	domain    string
-	room      hubRoom
-	version   int
-	peerPages bool
-	ctx       context.Context
-	stop      context.CancelFunc
-	events    chan any
-	dirty     chan struct{}
+	id           string
+	ip           netip.Addr
+	name         string
+	domain       string
+	room         hubRoom
+	version      int
+	peerPages    bool
+	receiveFiles bool
+	ctx          context.Context
+	stop         context.CancelFunc
+	events       chan any
+	dirty        chan struct{}
 }
 
 type hubPeer struct {
-	ID     string `json:"id"`
-	IP     string `json:"ip"`
-	Name   string `json:"name"`
-	Domain string `json:"domain,omitempty"`
+	ReceiveFiles bool   `json:"receive_files,omitempty"`
+	ID           string `json:"id"`
+	IP           string `json:"ip"`
+	Name         string `json:"name"`
+	Domain       string `json:"domain,omitempty"`
 }
 
 type hubRoster struct {
@@ -92,8 +94,8 @@ func (h *hubRuntime) registerControl(ctx context.Context, id string, ip netip.Ad
 	ctx, stop := context.WithCancel(ctx)
 	control := &hubControl{
 		id: id, ip: ip, name: name, domain: domain, room: room, version: hello.Version,
-		peerPages: hello.PeerPages,
-		ctx:       ctx, stop: stop, events: make(chan any, hubControlQueue), dirty: make(chan struct{}, 1),
+		peerPages: hello.PeerPages, receiveFiles: hello.ReceiveFiles,
+		ctx: ctx, stop: stop, events: make(chan any, hubControlQueue), dirty: make(chan struct{}, 1),
 	}
 	h.mu.Lock()
 	if old := h.controls[id]; old != nil {
@@ -160,7 +162,7 @@ func (h *hubRuntime) snapshot(control *hubControl) []hubPeer {
 	}
 	for _, peer := range h.controls {
 		if peer != control && peer.room.capability == control.room.capability && peer.ctx.Err() == nil {
-			peers = append(peers, hubPeer{ID: peer.id, IP: peer.ip.String(), Name: peer.name, Domain: peer.domain})
+			peers = append(peers, hubPeer{ID: peer.id, IP: peer.ip.String(), Name: peer.name, Domain: peer.domain, ReceiveFiles: peer.receiveFiles})
 		}
 	}
 	// IPv4 strings do not sort in address order. Use the current address index.
@@ -201,10 +203,11 @@ func writeHubRoster(conn net.Conn, peers []hubPeer, paging bool) bool {
 		if paging {
 			return writeHubPeerPages(conn, peers)
 		}
-		// Old clients require a full snapshot. If optional DNS metadata is
-		// what exceeded the envelope, retain the original discovery contract.
+		// Old clients require a full snapshot. Drop optional metadata to
+		// retain the original discovery contract within the frame bound.
 		for i := range peers {
 			peers[i].Domain = ""
+			peers[i].ReceiveFiles = false
 		}
 		payload, err = encodeHubJSON(hubRoster{peers})
 	}
