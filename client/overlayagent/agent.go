@@ -123,6 +123,7 @@ type Agent struct {
 	domain         string
 	roomName       string
 	connected      bool
+	fileService    bool
 	reason         string
 	peers          []overlay.Peer
 	peerSet        map[netip.Addr]string
@@ -297,7 +298,7 @@ func (a *Agent) session(ctx context.Context) (registered bool, reason string) {
 	if reply.NameLookup == 1 {
 		names = newNameQueries(sctx)
 	}
-	a.registered(ip, reply.Name, reply.Domain, reply.RoomName, names)
+	a.registered(ip, reply.Name, reply.Domain, reply.RoomName, names, reply.FileService)
 	stopClose := context.AfterFunc(sctx, func() { closeConn(conn) })
 	var pinger sync.WaitGroup
 	pinger.Add(1)
@@ -535,9 +536,10 @@ func (a *Agent) pinRange(prefix netip.Prefix) bool {
 	return a.Range() == prefix
 }
 
-func (a *Agent) registered(ip netip.Addr, name, domain, roomName string, names *nameQueries) {
+func (a *Agent) registered(ip netip.Addr, name, domain, roomName string, names *nameQueries, fileService bool) {
 	a.mu.Lock()
 	a.ip, a.name, a.roomName, a.connected = ip, name, roomName, true
+	a.fileService = fileService
 	a.names = names
 	a.domain = domain
 	if !a.publicRoom.Load() {
@@ -556,6 +558,7 @@ func (a *Agent) disconnected(reason string) {
 	a.mu.Lock()
 	a.sessionEpoch++
 	a.connected, a.reason = false, reason
+	a.fileService = false
 	a.names = nil
 	a.domain, a.peerDomains = "", nil
 	a.peers, a.peerSet = nil, nil
@@ -624,6 +627,7 @@ func (a *Agent) emit() {
 		Available:      true,
 		Broadcasting:   true,
 		Connected:      a.connected,
+		FileService:    a.connected && a.fileService,
 		PublicFallback: a.connected && a.publicRoom.Load(),
 		Reason:         a.reason,
 		Name:           a.name,

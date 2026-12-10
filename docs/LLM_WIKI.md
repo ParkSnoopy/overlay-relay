@@ -121,6 +121,7 @@ After a valid Hello, the hub sends `{"nonce":"<hex>"}` with 32 random bytes. The
 | `ip` | string | Control only. This account's overlay address. |
 | `name` | string | Control only. The advertised display name or its identity-derived default. |
 | `name_lookup` | integer | Control only. Value `1` enables room-local label lookups. Omitted when unsupported. |
+| `file_service` | bool | Control only. Hub supports file sharing; absent means unsupported. |
 | `domain` | string | Control only. Hub-assigned unique domain in this room. Absent if unavailable. |
 | `secure` | bool | Open and accept only. Both sides offered a fingerprint (section 8.6). |
 | `fingerprint` | string | Secure only. The other side's flow certificate fingerprint, lowercase. |
@@ -129,6 +130,10 @@ After a valid Hello, the hub sends `{"nonce":"<hex>"}` with 32 random bytes. The
 | `endpoint` | string | Direct only. The other side's public UDP address. |
 
 The hub omits empty string fields and false booleans. A client must treat a missing `ok` as `false`.
+
+File-service support is independent of peer receive consent and roster size.
+Agents expose it only for the active registration and clear it on disconnect.
+Older readers ignore the optional field; older hubs leave support unadvertised.
 
 ### 7.3 Events on a control stream (hub to client, after the registration reply)
 

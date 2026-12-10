@@ -125,7 +125,7 @@ func (h *hubRuntime) serveControl(conn net.Conn, control *hubControl, display st
 	}()
 	reply := overlay.Reply{
 		OK: true, IP: control.ip.String(), CIDR: h.space.String(), Name: control.name,
-		Domain: control.domain, RoomName: display, NameLookup: 1,
+		Domain: control.domain, RoomName: display, NameLookup: 1, FileService: true,
 	}
 	if control.ctx.Err() != nil || sendHubFrame(conn, reply) != nil {
 		return

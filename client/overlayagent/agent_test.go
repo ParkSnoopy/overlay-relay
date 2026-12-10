@@ -102,6 +102,7 @@ type fakeHub struct {
 	silent        atomic.Bool // do not answer pings
 	rejectControl atomic.Bool
 	rejectOpen    atomic.Bool
+	fileService   atomic.Bool
 }
 
 type hubAccount struct {
@@ -237,7 +238,7 @@ func (h *fakeHub) serveControl(conn net.Conn, hello *overlay.Hello) {
 	account := h.account(hello.PublicKey)
 	account.wmu.Lock()
 	account.control = conn
-	err := overlay.WriteFrame(conn, overlay.Reply{OK: true, IP: account.ip.String(), Name: account.name, CIDR: h.cidr.Load().(string)})
+	err := overlay.WriteFrame(conn, overlay.Reply{OK: true, IP: account.ip.String(), Name: account.name, CIDR: h.cidr.Load().(string), FileService: h.fileService.Load()})
 	account.wmu.Unlock()
 	if err != nil {
 		return
@@ -607,6 +608,31 @@ func TestRegistrationUsesPublicIdentity(t *testing.T) {
 	}
 	if hello.Kind != overlay.KindControl || hello.Version != overlay.Version || hello.PublicKey != public {
 		t.Fatalf("unexpected hello %+v", hello)
+	}
+}
+
+func TestHubFileServiceCapabilityFollowsRegistration(t *testing.T) {
+	for _, supported := range []bool{false, true} {
+		t.Run(fmt.Sprint(supported), func(t *testing.T) {
+			hub := newFakeHub(t)
+			hub.fileService.Store(supported)
+			a := hub.newAgent(t, "DUMMY", nil)
+			a.start(t)
+			a.waitReady(t)
+			state := a.waitState(t, "registered", func(s overlay.State) bool { return s.Connected })
+			if state.FileService != supported || len(state.Peers) != 0 {
+				t.Fatalf("hub capability must not depend on receiving peers: %+v", state)
+			}
+			hub.fileService.Store(!supported)
+			hub.dropControls()
+			state = a.waitState(t, "disconnected", func(s overlay.State) bool { return !s.Connected && s.Reason != "" })
+			if state.FileService {
+				t.Fatal("disconnected state retained the hub capability")
+			}
+			a.waitState(t, "new capability after reconnect", func(s overlay.State) bool {
+				return s.Connected && s.FileService == !supported
+			})
+		})
 	}
 }
 

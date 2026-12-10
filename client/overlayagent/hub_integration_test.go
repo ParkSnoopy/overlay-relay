@@ -92,9 +92,12 @@ func TestServerAssignedRangeWithHub(t *testing.T) {
 		} else if ip != discovered {
 			t.Fatal("session address differs from the discovered address", ip, discovered)
 		}
-		a.waitState(t, "public fallback state", func(state overlay.State) bool {
+		state := a.waitState(t, "public fallback state", func(state overlay.State) bool {
 			return state.Connected && state.PublicFallback == (index == 0)
 		})
+		if !state.FileService {
+			t.Fatal("hub did not advertise file-service support")
+		}
 		agents = append(agents, a)
 	}
 	a, b := agents[0], agents[1]

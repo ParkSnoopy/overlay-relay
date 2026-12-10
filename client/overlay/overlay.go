@@ -129,6 +129,9 @@ type Reply struct {
 	// NameLookup is the supported room-local query format. Zero means absent.
 	NameLookup uint8 `json:"name_lookup,omitempty"`
 
+	// FileService reports hub support, independently of peer receive consent.
+	FileService bool `json:"file_service,omitempty"`
+
 	// Secure reports that both sides offered a fingerprint, so the flow is
 	// end-to-end encrypted. Fingerprint is then the other side's.
 	Secure      bool   `json:"secure,omitempty"`
@@ -305,6 +308,7 @@ type State struct {
 	Reason         string `json:"reason,omitempty"`
 	Broadcasting   bool   `json:"broadcasting"`
 	Connected      bool   `json:"connected"`                 // control stream registered with the hub
+	FileService    bool   `json:"file_service,omitempty"`    // connected hub advertises file sharing
 	PublicFallback bool   `json:"public_fallback,omitempty"` // private-room rejection selected the public room
 	IP             string `json:"ip,omitempty"`
 	Name           string `json:"name,omitempty"`
