@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync/atomic"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -107,10 +108,7 @@ func (a *Agent) SendFile(ctx context.Context, peerID string, offer FileOffer, so
 	if _, err = conn.Write(hash.Sum(nil)); err != nil {
 		return err
 	}
-	if _, err = io.ReadFull(conn, response[:]); err != nil {
-		return err
-	}
-	if response[0] != 2 {
+	if _, err = io.ReadFull(conn, response[:]); err != nil || response[0] != 2 {
 		return errors.New("file transfer not committed")
 	}
 	return nil
@@ -167,6 +165,10 @@ func (a *Agent) receiveFile(ctx context.Context, conn net.Conn, peerID string) e
 		}()
 	}
 	if err != nil || sink == nil || approvalCtx.Err() != nil {
+		// Distinguish refusal from a broken connection without disclosing a reason.
+		if approvalCtx.Err() == nil && conn.SetWriteDeadline(time.Now().Add(time.Second)) == nil {
+			_, _ = conn.Write([]byte{0})
+		}
 		return errors.New("file offer rejected")
 	}
 	if !phase.CompareAndSwap(0, 1) {
