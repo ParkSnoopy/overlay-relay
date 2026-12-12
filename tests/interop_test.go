@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -269,20 +270,28 @@ func TestProbeNeedsNoEnrollment(t *testing.T) {
 }
 
 func TestMixedWireDirect(t *testing.T) {
-	legacy := os.Getenv("OVERLAY_TEST_LEGACY_SOURCE")
-	if legacy == "" {
-		t.Skip("set OVERLAY_TEST_LEGACY_SOURCE to an export of 00a8fd5 (wire v4)")
+	source := os.Getenv("OVERLAY_TEST_LEGACY_SOURCE")
+	if source == "" {
+		t.Skip("set OVERLAY_TEST_LEGACY_SOURCE to an export of c04dab2 (wire v5)")
 	}
+	legacy, err := filepath.Abs(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentWire := fmt.Sprintf("v%d", overlay.Version)
+	previousWire := fmt.Sprintf("v%d", overlay.PreviousWireVersion)
+	work := "GOWORK=" + filepath.Join(legacy, "go.work")
 	legacyHub := os.Getenv("OVERLAY_TEST_LEGACY_HUB")
 	if legacyHub == "" {
-		legacyHub = filepath.Join(legacy, "server", "target", "debug", "overlay-hub")
-		build := exec.Command("cargo", "build", "--locked", "--quiet", "--bin", "overlay-hub")
-		build.Dir = filepath.Join(legacy, "server")
+		legacyHub = filepath.Join(t.TempDir(), "overlay-hub")
+		build := exec.Command("go", "build", "-mod=readonly", "-o", legacyHub, "./server")
+		build.Dir = legacy
+		build.Env = append(os.Environ(), work)
 		if output, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("build v4 hub: %v: %s", err, output)
+			t.Fatalf("build %s hub: %v: %s", previousWire, err, output)
 		}
 	}
-	previous := filepath.Join(t.TempDir(), "wire-v4.test")
+	previous := filepath.Join(t.TempDir(), "wire-"+previousWire+".test")
 	args := []string{"test", "-c", "-o", previous}
 	for _, name := range []string{"interop_test.go", "secure_test.go", "file_transfer_test.go", "direct_test.go"} {
 		path, err := filepath.Abs(name)
@@ -292,36 +301,37 @@ func TestMixedWireDirect(t *testing.T) {
 		args = append(args, path)
 	}
 	build := exec.Command("go", args...)
-	build.Dir = filepath.Join(legacy, "client")
+	build.Dir = filepath.Join(legacy, "tests")
+	build.Env = append(os.Environ(), work)
 	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build v4 peer: %v: %s", err, output)
+		t.Fatalf("build %s peer: %v: %s", previousWire, err, output)
 	}
-	t.Run("v4-baseline", func(t *testing.T) {
-		baseline := exec.Command(previous, "-test.v", "-test.run=^TestNativeV4DirectBaseline$")
-		baseline.Env = append(os.Environ(), "OVERLAY_V4_BASELINE_HUB="+legacyHub)
+	// Both subprocesses must use the wire expected by the current checkout.
+	t.Setenv("OVERLAY_TEST_DIRECT_WIRE", previousWire)
+	t.Run(previousWire+"-baseline", func(t *testing.T) {
+		baseline := exec.Command(previous, "-test.v", "-test.run=^TestNativePreviousDirectBaseline$")
+		baseline.Env = append(os.Environ(), "OVERLAY_TEST_BASELINE_HUB="+legacyHub)
 		if output, err := baseline.CombinedOutput(); err != nil {
-			t.Fatalf("native v4 WebRTC baseline: %v: %s", err, output)
+			t.Fatalf("native %s WebRTC baseline: %v: %s", previousWire, err, output)
 		}
 	})
-	for _, hub := range []struct{ name, binary string }{{"v5-hub", buildHub(t)}, {"v4-hub", legacyHub}} {
+	for _, hub := range []struct{ name, binary string }{{currentWire + "-hub", buildHub(t)}, {previousWire + "-hub", legacyHub}} {
 		for _, method := range []string{"webrtc", "ice"} {
-			for _, initiator := range []string{"v5", "v4"} {
+			for _, initiator := range []string{currentWire, previousWire} {
 				t.Run(hub.name+"/"+method+"/"+initiator+"-initiates", func(t *testing.T) {
-					testMixedWireDirect(t, hub.binary, previous, method, initiator == "v4")
+					testMixedWireDirect(t, hub.binary, previous, method, initiator == previousWire)
 				})
 			}
 		}
 	}
 }
 
-func TestNativeV4DirectBaseline(t *testing.T) {
-	hub := os.Getenv("OVERLAY_V4_BASELINE_HUB")
+func TestNativePreviousDirectBaseline(t *testing.T) {
+	hub := os.Getenv("OVERLAY_TEST_BASELINE_HUB")
 	if hub == "" {
-		t.Skip("started by TestMixedWireDirect using the native v4 client")
+		t.Skip("started by TestMixedWireDirect using the previous client")
 	}
-	if overlay.Version != 4 {
-		t.Fatalf("baseline uses wire v%d, want v4", overlay.Version)
-	}
+	checkDirectWire(t)
 	previous, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -400,14 +410,19 @@ func testMixedWireDirect(t *testing.T, binary, previous, method string, oldIniti
 	}
 }
 
+func checkDirectWire(t *testing.T) {
+	t.Helper()
+	if want := os.Getenv("OVERLAY_TEST_DIRECT_WIRE"); fmt.Sprintf("v%d", overlay.Version) != want {
+		t.Fatalf("built peer uses wire v%d, want %s", overlay.Version, want)
+	}
+}
+
 func TestMixedWireDirectPeer(t *testing.T) {
 	hub := os.Getenv("OVERLAY_TEST_DIRECT_HUB")
 	if hub == "" {
 		t.Skip("started by TestMixedWireDirect")
 	}
-	if overlay.Version != 4 {
-		t.Fatalf("built peer uses wire v%d, want v4", overlay.Version)
-	}
+	checkDirectWire(t)
 	encoded, err := os.ReadFile(os.Getenv("OVERLAY_TEST_DIRECT_IDENTITY"))
 	if err != nil {
 		t.Fatal(err)
@@ -442,7 +457,7 @@ func TestMixedWireDirectPeer(t *testing.T) {
 func TestPreviousReleaseInterop(t *testing.T) {
 	legacyHub, legacyClient := os.Getenv("OVERLAY_TEST_LEGACY_HUB"), os.Getenv("OVERLAY_TEST_LEGACY_CLIENT")
 	if legacyHub == "" || legacyClient == "" {
-		t.Skip("set OVERLAY_TEST_LEGACY_HUB and OVERLAY_TEST_LEGACY_CLIENT to binaries built from 00a8fd5 (0.4.8, wire v4)")
+		t.Skip("set OVERLAY_TEST_LEGACY_HUB and OVERLAY_TEST_LEGACY_CLIENT to binaries built from c04dab2 (0.5.11, wire v5)")
 	}
 	for _, host := range []struct{ name, binary string }{{"updated-hub", buildHub(t)}, {"previous-hub", legacyHub}} {
 		t.Run(host.name, func(t *testing.T) {

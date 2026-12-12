@@ -55,6 +55,6 @@ The application attaches [`Router.MagicDNS` or `Agent.MagicDNS`](../client/overl
 ## Checks
 
 - Run `go test -race ./client/...` from the relay root for the wire and agent packages.
-- Run `go test -race -count=1 ./...` from `tests/` for the agent with the Go hub. See [legacy interop requirements](LLM_WIKI.md#15-testing-and-verification) for checks that need historical Rust builds.
+- Run `go test -race -count=1 ./...` from `tests/` for the agent with the Go hub. See [legacy interop requirements](LLM_WIKI.md#15-testing-and-verification) for previous-wire Go builds and separate historical Rust fixtures.
 - The direct-transfer tests use Pion `vnet` for independent full-cone, address-restricted and port-restricted NATs, symmetric peer-port changes in both directions, packet loss and untraversable dual-symmetric NATs. They exercise WebRTC and ICE alone, ICE fallback after WebRTC fails, and encrypted relay fallback. They verify TCP/UDP file digests and hub byte budgets. The simulator requires neither container runtime nor host network/firewall changes.
 - Integration with the real hub and routed traffic on each platform is a separate acceptance step.

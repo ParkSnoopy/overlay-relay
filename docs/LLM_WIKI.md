@@ -87,7 +87,7 @@ All field names are lowercase JSON keys.
 
 | Field | Type | Used by | Meaning |
 |---|---|---|---|
-| `version` | integer | all | Use `5` by default. The hub also supports `4` for 0.4.8 compatibility. It closes the stream silently for other versions. |
+| `version` | integer | all | Use `6` by default. The hub also supports `5`. It closes the stream silently for other versions. |
 | `room` | string | all | Private room password proof, empty for public membership. Derive it locally from the room ID and password. Never log it. |
 | `room_id` | string | all | Private room ID, empty for public membership. Required with `room`. An operator must create the room and set its proof before clients can join. |
 | `kind` | string | all | `"control"`, `"open"`, `"signal"` or `"accept"`. Anything else gets reply `invalid request`. |
@@ -110,7 +110,7 @@ Private membership proof is the lowercase hex of PBKDF2-HMAC-SHA256(password, `o
 
 Both devices must explicitly approve the other's ID in `DirectPeers` before direct offers or connections. Empty approvals permit relay only. Revocation closes affected direct flows and negotiations.
 
-After a valid Hello, the hub sends `{"nonce":"<hex>"}` with 32 random bytes. The signed transcript is UTF-8 `overlay-relay/auth/v5:` (or `overlay-relay/auth/v4:` for a v4 Hello), followed by the 32 raw nonce bytes and the UTF-8 room proof without a separator. A private room also appends one `0` byte and the UTF-8 room ID; a public room appends nothing. The client signs using ECDSA P-384 with SHA-384. It sends `{"signature":"<hex>"}` with the ASN.1 DER signature. The hub verifies the proof before issuing the reply; a valid proof of any key is accepted, and a key seen for the first time receives an address. A malformed public key can receive an unauthorized reply without a challenge.
+After a valid Hello, the hub sends `{"nonce":"<hex>"}` with 32 random bytes. The signed transcript is UTF-8 `overlay-relay/auth/v6:` (or `overlay-relay/auth/v5:` for a v5 Hello), followed by the 32 raw nonce bytes and the UTF-8 room proof without a separator. A private room also appends one `0` byte and the UTF-8 room ID; a public room appends nothing. The client signs using ECDSA P-384 with SHA-384. It sends `{"signature":"<hex>"}` with the ASN.1 DER signature. The hub verifies the proof before issuing the reply; a valid proof of any key is accepted, and a key seen for the first time receives an address. A malformed public key can receive an unauthorized reply without a challenge.
 
 ### 7.2 Reply (hub to client)
 
@@ -174,7 +174,7 @@ See [durable name registration and live answers](server.md#room-local-dns) and [
 
 ### 8.1 Control stream
 
-1. Client dials through the authenticated VPN, sends `Hello{version:5, kind:"control", public_key, room}`, and completes the challenge exchange.
+1. Client dials through the authenticated VPN, sends `Hello{version:6, kind:"control", public_key, room}`, and completes the challenge exchange.
 2. Hub replies:
    - Success: `Reply{ok:true, ip, name}`. The account is now registered. The client's address is `ip`.
    - Failure: `Reply{ok:false, error:"unauthorized"}` and the stream closes.
@@ -243,7 +243,7 @@ The reference agent builds a direct link to a peer when `Config.Direct` is set a
 A link is one authenticated, encrypted, multiplexed path to one peer. Every flow is one stream on it. A flow that opens while no link exists uses the relay from its first byte, so traffic never waits for traversal. Flows that open after the link is up use it. Flows already open stay on the relay.
 
 1. The first outbound flow to a peer starts a negotiation in the background, unless direct is denied for that device or failed less than five minutes ago. The requester opens `kind:"signal"`, TCP port `65535` (`overlay.LinkPort`), with its certificate fingerprint and no endpoint. The destination answers only `incoming.signal`; no local service sees it. The signaling frames are not sealed as payload TLS: the hub validates message types and method-specific fields, rejects unknown fields, limits each direction to 32 frames and 64 KiB, permits each method once, and closes the exchange after 90 seconds. Signaling remains available with relay disabled; ordinary `open` never bypasses relay policy by choosing the reserved port.
-2. Each message is one length-prefixed JSON frame. `hello` lists supported methods in preference order. The requester tries the shared methods in its own order: `webrtc` then `ice` by default. The v5 hub strips `libp2p` from v4 advertisements and does not accept libp2p offers.
+2. Each message is one length-prefixed JSON frame. `hello` lists supported methods in preference order. The requester tries the shared methods in its own order: `webrtc` then `ice` by default. Neither supported wire accepts `libp2p` advertisements or offers.
 3. The requester sends `offer`. The destination sends `answer` after gathering candidates (at most 3 s) or sends `fail` with `method failed` without closing negotiation. After an answer, `sync` starts a connection attempt bounded by `DirectOptions.Timeout` (default 10 s). The requester sends `done` on success, or `next` on failure and tries the next method. It sends `end` when no methods remain.
 4. `webrtc`: a Pion WebRTC peer connection with one detached data channel. The offer and answer are SDP with all candidates, gathered through the STUN servers of `DirectOptions.STUNServers`. DTLS secures the channel and a yamux session multiplexes the flows. SDP authenticity relies on the authenticated VPN and trusted hub, as does the certificate-fingerprint exchange.
 5. `ice`: a bare Pion ICE agent. The offer and answer carry the ICE credentials and candidates. Over the nominated pair, QUIC with ALPN `overlay-relay/direct-1` runs between the two flow certificates, pinned as in section 8.6. The requester is the QUIC client.
@@ -252,7 +252,7 @@ A link is one authenticated, encrypted, multiplexed path to one peer. Every flow
 
 All sockets must bypass the VPN (`DirectOptions.ListenPacket`). Only IPv4 UDP is used.
 When both NATs use endpoint-dependent mappings with strict filtering, when UDP is blocked, or when hairpinning is missing, every method fails and flows keep the encrypted relay.
-Wire version 4 adds the signaling kind and incoming marker. Room relay policy is enforced on the hub at open and pairing, and active relay streams are revoked after policy-file changes. Direct payload links are unaffected. When relay is blocked, outbound requests made before direct negotiation completes fail rather than use the hub as a payload fallback.
+Both supported generations use the signaling kind and incoming marker. Room relay policy is enforced on the hub at open and pairing, and active relay streams are revoked after policy-file changes. Direct payload links are unaffected. When relay is blocked, outbound requests made before direct negotiation completes fail rather than use the hub as a payload fallback.
 
 ### 8.4 Relay mode
 
@@ -428,8 +428,12 @@ go test -race ./client/...
 ```
 
 - The [`tests/` module](../tests) builds and starts the Go hub and exercises registration, discovery, and flows. Set `OVERLAY_TEST_HUB` to use an already-built current binary.
-- `TestPreviousReleaseInterop` takes `OVERLAY_TEST_LEGACY_HUB` and `OVERLAY_TEST_LEGACY_CLIENT` from wire v4 release `0.4.8` (`00a8fd51fb93acfe31a51ea20a1d34e12fd4487d`).
-- `TestMixedWireDirect` takes `OVERLAY_TEST_LEGACY_SOURCE` pointing to an export of that revision. If `OVERLAY_TEST_LEGACY_HUB` is unset, it uses Cargo only for the historical Rust hub. It checks a native v4 WebRTC baseline and both mixed v4/v5 initiation orders with payload relay disabled.
+- `TestPreviousReleaseInterop` takes `OVERLAY_TEST_LEGACY_HUB` and `OVERLAY_TEST_LEGACY_CLIENT` built from `./server` and `./examples/client` at `c04dab2` (release `0.5.11`, wire v5).
+- `TestMixedWireDirect` takes `OVERLAY_TEST_LEGACY_SOURCE` pointing to an export of that revision. If `OVERLAY_TEST_LEGACY_HUB` is unset, it builds the Go hub from that export.
+  It checks a native v5 WebRTC baseline and both v6/v5 initiation orders on both hubs with payload relay disabled.
+  TCP and UDP transfers must use the selected method; ICE results do not count as WebRTC evidence.
+- For historical v5/v4 coverage, run `TestMixedWireDirect` from the `c04dab2` export's `tests/` directory with `OVERLAY_TEST_LEGACY_SOURCE` pointing to an export of `00a8fd5` (wire v4).
+  Unset both hub overrides so that harness builds its own Go and Rust hubs.
 - `TestHubStorageUpgradeAndRollback` takes `OVERLAY_TEST_STORAGE_REFERENCE`, the last Rust hub with name lookup. It checks Rust-to-Go upgrade and rollback on the same persisted state.
 - Legacy checks skip if the required fixtures are absent. These local checks do not replace the [native release gate](RELEASE_GATE.md).
 
@@ -485,8 +489,8 @@ Hub logs exclude private keys, identifiers, payloads and peer names.
 ## 20. Release and versioning
 
 - The hub and client share release and wire metadata from the relay root's [`version.go`](../version.go). The shared module takes root tags `vX.Y.Z`.
-- The current generation is v5 and the previous generation is v4. The release number is independent of the wire generation.
-- If a v5 control connection closes before sending any challenge bytes, retry once on a new connection with v4.
-- Do not retry with v4 after a partial frame, a malformed challenge, an authentication failure, or a room rejection.
-- Use the negotiated wire for subsequent streams. Direct signaling is available on v4 and v5 when allowed by peer policy.
+- The current generation is v6 and the previous generation is v5. The release number is independent of the wire generation.
+- If a v6 control connection closes before sending any challenge bytes, retry once on a new connection with v5.
+- Do not retry with v5 after a partial frame, a malformed challenge, an authentication failure, or a room rejection.
+- Use the negotiated wire for subsequent streams. Direct signaling is available on v6 and v5 when allowed by peer policy.
 - Use the same identity and room proof on either wire version. The hub enforces its room and relay policy for both versions.

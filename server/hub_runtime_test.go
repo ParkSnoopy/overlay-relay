@@ -522,18 +522,21 @@ func TestHubRuntimeOfferHandoffAndBoundedMixedWireSignaling(t *testing.T) {
 	hubTestReply(t, h.open(t, a, overlay.ProtoTCP, b.ip, 80), overlay.ErrUnavailable)
 	for _, peers := range [][2]*hubTestPeer{{a, b}, {b, a}} {
 		left, right := hubTestSignalPair(t, h, peers[0], peers[1])
-		for i, conns := range [][2]net.Conn{{left, right}, {right, left}} {
+		for _, conns := range [][2]net.Conn{{left, right}, {right, left}} {
 			methods := []string{"webrtc", "ice"}
-			if peers[i].hello.Version == overlay.PreviousWireVersion {
-				methods = []string{"webrtc", "libp2p", "ice"}
-			}
 			hubTestOK(t, overlay.WriteFrame(conns[0], hubSignal{Type: "hello", Methods: methods}))
 			got := hubTestRead[hubSignal](t, conns[1])
-			if got.Type != "hello" || !slices.Equal(got.Methods, []string{"webrtc", "ice"}) {
+			if got.Type != "hello" || !slices.Equal(got.Methods, methods) {
 				t.Fatalf("forwarded methods = %+v", got)
 			}
 		}
 		hubTestOK(t, overlay.WriteFrame(left, json.RawMessage(`{"t":"offer","s":"ice","d":{"payload":"not signaling"}}`)))
+		hubTestClosed(t, right)
+		hubTestClosed(t, left)
+
+		// Neither supported wire may advertise the retired v4 method.
+		left, right = hubTestSignalPair(t, h, peers[0], peers[1])
+		hubTestOK(t, overlay.WriteFrame(left, hubSignal{Type: "hello", Methods: []string{"webrtc", "libp2p"}}))
 		hubTestClosed(t, right)
 		hubTestClosed(t, left)
 	}

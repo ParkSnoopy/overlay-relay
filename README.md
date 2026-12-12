@@ -98,7 +98,7 @@ Legacy Rust compatibility is a separate check against historical binaries or sou
 The relay root's [`version.go`](version.go) defines the shared release and wire metadata for the Go hub and client.
 Release and wire generations are independent.
 Tag the root module as `vX.Y.Z`; public package imports retain `/client/overlay` and `/client/overlayagent`.
-Each stream declares its wire generation in `Hello.version`; the current hub accepts v5 and v4, not v3.
+Each stream declares its wire generation in `Hello.version`; the current hub accepts v6 and v5, not v4.
 
 Preserve the existing [hub data directory](docs/server.md#inputs) when replacing an older hub.
 See the [changelog](CHANGELOG.md) for migration notes.
