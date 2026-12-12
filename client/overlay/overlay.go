@@ -130,7 +130,8 @@ type Reply struct {
 	NameLookup uint8 `json:"name_lookup,omitempty"`
 
 	// FileService reports hub support, independently of peer receive consent.
-	FileService bool `json:"file_service,omitempty"`
+	FileService    bool `json:"file_service,omitempty"`
+	ConsentUpdates bool `json:"consent_updates,omitempty"`
 
 	// Secure reports that both sides offered a fingerprint, so the flow is
 	// end-to-end encrypted. Fingerprint is then the other side's.
@@ -274,8 +275,10 @@ type PeerPage struct {
 
 // ControlRequest carries either a keep-alive or a negotiated name lookup.
 type ControlRequest struct {
-	Ping    bool       `json:"ping,omitempty"`
-	Resolve *NameQuery `json:"resolve,omitempty"`
+	// ReceiveFiles updates this registration only. Omission preserves consent.
+	ReceiveFiles *bool      `json:"receive_files,omitempty"`
+	Ping         bool       `json:"ping,omitempty"`
+	Resolve      *NameQuery `json:"resolve,omitempty"`
 }
 
 // NameQuery asks the hub for a single lowercase ASCII DNS label in this room.

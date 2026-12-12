@@ -125,7 +125,7 @@ func (h *hubRuntime) serveControl(conn net.Conn, control *hubControl, display st
 	}()
 	reply := overlay.Reply{
 		OK: true, IP: control.ip.String(), CIDR: h.space.String(), Name: control.name,
-		Domain: control.domain, RoomName: display, NameLookup: 1, FileService: true,
+		Domain: control.domain, RoomName: display, NameLookup: 1, FileService: true, ConsentUpdates: true,
 	}
 	if control.ctx.Err() != nil || sendHubFrame(conn, reply) != nil {
 		return
@@ -264,6 +264,14 @@ func (h *hubRuntime) readControl(conn net.Conn, control *hubControl) {
 		var event overlay.Event
 		switch {
 		case request.Ping && request.Resolve == nil:
+			if enabled := request.ReceiveFiles; enabled != nil {
+				h.mu.Lock()
+				if h.controls[control.id] == control && control.receiveFiles != *enabled {
+					control.receiveFiles = *enabled
+					h.notifyPeersLocked()
+				}
+				h.mu.Unlock()
+			}
 			h.store.heartbeat(control.id, hubUnixNow())
 			event.Pong = true
 		case !request.Ping && request.Resolve != nil && request.Resolve.ID != 0:

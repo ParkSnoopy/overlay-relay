@@ -68,6 +68,10 @@ func (a *Agent) SendFile(ctx context.Context, peerID string, offer FileOffer, so
 		return errors.New("invalid file offer")
 	}
 	a.mu.Lock()
+	if !a.connected || !a.fileService {
+		a.mu.Unlock()
+		return errors.New("peer file service unavailable")
+	}
 	var ip netip.Addr
 	for i := range a.peers {
 		if a.peers[i].ID == peerID && a.peers[i].ReceiveFiles {
@@ -116,7 +120,7 @@ func (a *Agent) receiveFile(ctx context.Context, conn net.Conn, peerID string) e
 	defer closeConn(conn)
 	stop := context.AfterFunc(ctx, func() { closeConn(conn) })
 	defer stop()
-	if a.cfg.ReceiveFile == nil || !overlay.ValidPeerID(peerID) {
+	if enabled, _ := a.fileConsent(); !enabled || !overlay.ValidPeerID(peerID) {
 		return errors.New("file service unavailable")
 	}
 	var metadata struct {

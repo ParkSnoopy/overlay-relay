@@ -122,6 +122,7 @@ After a valid Hello, the hub sends `{"nonce":"<hex>"}` with 32 random bytes. The
 | `name` | string | Control only. The advertised display name or its identity-derived default. |
 | `name_lookup` | integer | Control only. Value `1` enables room-local label lookups. Omitted when unsupported. |
 | `file_service` | bool | Control only. Hub supports file sharing; absent means unsupported. |
+| `consent_updates` | bool | Allow `receive_files` on control pings for this registration. |
 | `domain` | string | Control only. Hub-assigned unique domain in this room. Absent if unavailable. |
 | `secure` | bool | Open and accept only. Both sides offered a fingerprint (section 8.6). |
 | `fingerprint` | string | Secure only. The other side's flow certificate fingerprint, lowercase. |

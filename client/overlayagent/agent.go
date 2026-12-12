@@ -62,6 +62,8 @@ type Config struct {
 	DialLocal func(ctx context.Context, proto string, port uint16, src netip.Addr) (net.Conn, error)
 	// ReceiveFile accepts an offer into a staging sink; nil disables receiving.
 	ReceiveFile func(context.Context, string, FileOffer) (FileSink, error)
+	// FileConsent snapshots live permission and a channel closed on change.
+	FileConsent func() (bool, <-chan struct{})
 	// OnState receives every state change. It must not block.
 	OnState func(overlay.State)
 	// Compression DEFLATEs flow bytes in chunks (see overlay.Compressed). Default
@@ -263,6 +265,7 @@ func (a *Agent) Run(ctx context.Context) error {
 // session runs one control connection and reports whether the hub accepted it
 // and, if not, a short nonsecret reason.
 func (a *Agent) session(ctx context.Context) (registered bool, reason string) {
+	_, consentChanged := a.fileConsent()
 	conn, reply, version, err := a.dialControl(ctx)
 	if err != nil {
 		slog.Debug("Overlay control connection failed")
@@ -305,7 +308,7 @@ func (a *Agent) session(ctx context.Context) (registered bool, reason string) {
 	go func() {
 		defer pinger.Done()
 		defer cancel()
-		a.writeRequests(sctx, conn, names)
+		a.writeRequests(sctx, conn, names, reply.FileService, reply.ConsentUpdates, consentChanged)
 	}()
 	a.readEvents(sctx, conn, names)
 	cancel()
@@ -333,8 +336,9 @@ func (a *Agent) dialControl(ctx context.Context) (net.Conn, overlay.Reply, int, 
 		if err != nil {
 			return nil, overlay.Reply{}, version, err
 		}
+		receiving, _ := a.fileConsent()
 		reply, err := a.handshake(ctx, conn, &overlay.Hello{Version: version, Kind: overlay.KindControl,
-			Name: a.cfg.Name, Domain: a.requestedDomain(), DomainExplicit: a.cfg.Domain != "", PeerPages: true, ReceiveFiles: a.cfg.ReceiveFile != nil})
+			Name: a.cfg.Name, Domain: a.requestedDomain(), DomainExplicit: a.cfg.Domain != "", PeerPages: true, ReceiveFiles: receiving})
 		if err == nil {
 			return conn, reply, version, nil
 		}
@@ -442,18 +446,36 @@ func roomRejected(reason string) bool {
 	return reason == "room does not exist" || reason == "room password is incorrect"
 }
 
-func (a *Agent) writeRequests(ctx context.Context, conn net.Conn, names *nameQueries) {
+func (a *Agent) fileConsent() (enabled bool, changed <-chan struct{}) {
+	if a.cfg.ReceiveFile == nil || a.cfg.FileConsent == nil {
+		return a.cfg.ReceiveFile != nil, nil
+	}
+	return a.cfg.FileConsent()
+}
+
+func (a *Agent) writeRequests(ctx context.Context, conn net.Conn, names *nameQueries, files, updates bool, changed <-chan struct{}) {
 	ticker := time.NewTicker(a.timing.ping)
 	defer ticker.Stop()
 	var queries <-chan overlay.NameQuery
 	if names != nil {
 		queries = names.outbound
 	}
+	if !files {
+		changed = nil
+	}
 	for {
 		var request overlay.ControlRequest
 		select {
 		case <-ctx.Done():
 			return
+		case <-changed:
+			// Older file hubs only accept consent in the registration frame.
+			if !updates {
+				return
+			}
+			var enabled bool
+			enabled, changed = a.fileConsent()
+			request.Ping, request.ReceiveFiles = true, &enabled
 		case <-ticker.C:
 			request.Ping = true
 		case query := <-queries:

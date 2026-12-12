@@ -59,7 +59,7 @@ func readHubProof(r io.Reader) ([]byte, error) {
 func readHubControlRequest(r io.Reader) (overlay.ControlRequest, error) {
 	var request overlay.ControlRequest
 	var resolve *json.RawMessage
-	if err := readHubFields(r, true, optionalField("ping", &request.Ping), nullableField("resolve", &resolve)); err != nil {
+	if err := readHubFields(r, true, optionalField("ping", &request.Ping), optionalField("receive_files", &request.ReceiveFiles), nullableField("resolve", &resolve)); err != nil {
 		return request, err
 	}
 	if resolve != nil {
